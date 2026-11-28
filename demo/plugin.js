@@ -58,9 +58,12 @@
  * deltas, and that port is exact; but this page's clock is a browser's
  * `requestAnimationFrame`, so the ring holds frames at whatever rate your
  * display runs, not at a composition's frame rate. It also captures a frame only
- * when its clock actually advanced, where the plugin captures on every
- * `ProcessOpenGL` — otherwise Pause would flush the ring with sixteen copies of
- * one frame and the skew you paused to look at would disappear.
+ * when its clock actually advanced — otherwise Pause would flush the ring with
+ * sixteen copies of one frame and the skew you paused to look at would
+ * disappear. The plugin (since 0.2.1) also skips a draw at the same host time,
+ * but only up to 8 in a row; past that it counts every draw as a frame again.
+ * The ring and the frame-period smoothing here are 0.2.0's: a depth change
+ * empties the ring, and a long step is averaged into the period.
  *
  * What this page is NOT: it is the plugin's shaders, not the plugin. No
  * Resolume, no FFGL, no C++ — and GLSL ES 3.00 rather than desktop GL 4.1 core,
@@ -803,13 +806,15 @@ function createRenderer(gl, quad) {
       //---------------------------------------------------------------
       // 1. Capture. The head advances and the input goes into it.
       //
-      // **The one place this deviates from the plugin.** Readout.cpp captures
-      // on every ProcessOpenGL, because a host calls it once per frame and its
-      // clock moves. Here, Pause and a parameter drag both redraw without the
-      // clock moving, and capturing then would fill the ring with sixteen
-      // copies of one frame — so the skew you paused to look at would fade out
-      // over the next few redraws. When the clock is running this is the same
-      // thing; it is listed in the disclosure either way.
+      // **Where this deviates from the plugin.** Readout.cpp (since 0.2.1)
+      // captures on every new instant and re-presents a draw at the same host
+      // time, but only up to 8 in a row: past that it takes the clock as
+      // stopped and captures on every draw again. Here, Pause and a parameter
+      // drag both redraw without the clock moving, for as long as you like,
+      // and capturing then would fill the ring with sixteen copies of one
+      // frame — so the skew you paused to look at would fade out over the next
+      // few redraws. When the clock is running this is the same thing; it is
+      // listed in the disclosure either way.
       //---------------------------------------------------------------
       if (dt > 0 || filled === 0) {
         if (filled > 0) head = (head + 1) % slots;

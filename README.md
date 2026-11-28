@@ -7,9 +7,11 @@
 > `(exposure + length) / readout` of the frame where the phase says, 50 and 60 Hz mains bands sit
 > `T_light / readout` apart, a sinusoidal shake wobbles the rows at `1/f / readout`, and Global
 > returns the input bit-exactly, with a negative control on that last one so the check can fail.
-> It's been registered, loaded and instantiated in **Resolume Arena 7.27.1 on Windows**, on a
-> software rasteriser, with its shaders compiling. It has **never run on a GPU in Resolume**, and
-> has never been instantiated in Arena on macOS. It's also loaded by
+> v0.2.1 has been instantiated in **Resolume Arena 7.29 on macOS**, on an Apple M4 Max, driven
+> through Arena's REST API: its six presets are listed in Resolume's preset menu and each recalls
+> exactly. WINDOWS_PENDING An earlier build was registered, loaded and instantiated in
+> **Resolume Arena 7.27.1 on Windows**, on a software rasteriser, with its shaders compiling.
+> The physics has still only been measured offline. It's also loaded by
 > [oxbow](https://github.com/stoatworks-labs/oxbow), which is a real FFGL host but isn't
 > Resolume. The [OpenFX build](#openfx--resolve-vegas-nuke-natron) renders the same model on the
 > CPU and is held to the GPU's output pixel for pixel. In **DaVinci Resolve Studio 21.1** on
@@ -168,6 +170,31 @@ shake, and this doesn't.
 Beat and Bar follow Resolume's transport; Onset fires on a transient in the routed
 audio. Audio Drive defaults to zero, so with nothing routed the camera sits still.
 
+## Presets
+
+From v0.2.1, six presets in Resolume's own preset menu, the dropdown at the top of the
+effect's panel:
+
+- **Phone Pan**: a phone sensor's 30 ms readout, so verticals lean on a pan.
+- **Jello Drone**: a fast, slightly rotating vibration, so straight lines wobble.
+- **Flash Bands**: a flash on every beat lights a band about a third of the frame high.
+  Arena supplies the beat.
+- **Mains Flicker 50**: 50 Hz lighting rolling through the frame as bands.
+- **Ribbons**: the slowest readout with sample-and-hold rows, so fast motion breaks into
+  stair-stepped ribbons.
+- **Sideways Sensor**: a sensor read left to right, so vertical motion shears instead.
+
+They leave Mix, the Audio routing, Audio Drive, Audio Band and Arena's own Opacity
+alone.
+
+There's nothing to install. The first time Arena or Avenue loads Readout, it writes them
+into `Documents/Resolume Arena/Presets/Video Effects/SW Readout/` (`Resolume Avenue` in
+Avenue) before Resolume reads that folder, so they're there on the first launch. Readout
+only replaces a preset it wrote and you haven't changed: edit one and yours stays,
+delete one and it stays gone. Delete the whole folder to get them all back. Set
+`STOATWORKS_ARENA_PRESETS=off` in the environment to stop it writing anything. It never
+writes outside Arena and Avenue, and the OpenFX build has no presets.
+
 ## OpenFX — Resolve, Vegas, Nuke, Natron
 
 The same effect also builds as an OpenFX plugin, **Readout** under **Stoatworks**
@@ -233,9 +260,16 @@ one set of docs covers both. These are the exceptions, and each has a reason:
 
 ## Status
 
-**v0.2.0, 4 October 2026, and still early days.** v0.2.0 adds the OpenFX build; the
-Resolume build is the one v0.1.0 shipped on 21 September, refactored to share its
-sensor model and byte-identical to it in the nine configurations compared.
+**v0.2.1, 28 November 2026, and still early days.** v0.2.1 fixes the Resolume build
+under Resolume's own drawing: Resolume draws each instant two or three times (preview,
+output, thumbnails), and Readout stored a frame on every draw, so a one-frame readout
+showed no skew there and the audio shake never rang out. A repeat draw now reads out
+what's already held and stores nothing. The frame history also survives a change of
+depth, a stall no longer cuts the skew short, Resolume's drawing state is handed back,
+and there are six [presets](#presets) in Resolume's own menu. v0.2.0 (4 October) added
+the OpenFX build; its Resolume build was the one v0.1.0 shipped on 21 September,
+refactored to share its sensor model and byte-identical to it in the nine
+configurations compared.
 
 ### Measured offline, on macOS
 
@@ -249,6 +283,14 @@ universal Release build. Here's what it shows, in numbers:
 | `--flicker` | 50 Hz: **120.00 rows** period, expected **120.00**. 60 Hz: **100.00**, expected **100.00** |
 | `--jello` | a 40 Hz shake over a 60 ms readout: period **300.00 rows** (expected 300.00), swing **28.80 px** (expected 28.80) |
 | `--global` | **0/255** deviation from the input, twice; the negative control differs by 164/255, so the check can fail |
+| `--skew --repeat 3` | every frame drawn three times at the same host time, as Resolume does: the bar still leans **24 px**. On v0.2.0's code it leaned **0 px** |
+| repeat draws | 40 frames drawn three times each are **byte-identical** to one draw each, in all six configurations `verify.sh` tries, and `--mirror` still holds at `--repeat 3` |
+| `--release` | the audio follower decays over its 120 ms whether each instant is drawn once or three times, and releases nothing early on a stopped clock |
+| `--depth` | a change of ring depth keeps the frames already held, checked against the CPU readout fed the same history; a window on a four-slot boundary with ±1.5 ms of clock jitter reallocates **2** times in 120 frames, against **70** on v0.2.0's code |
+| `--jump` | after a 5 s jump in the clock the next frames still lean by v; on v0.2.0's code they came out about 40% short for a dozen frames |
+| `--glstate` | every draw hands the host's GL state back as it found it, the clear colour and the read and draw framebuffers included |
+| `--construct` | a construction takes well under a millisecond and makes no folder, and the log still arrives after `InitGL`, in a folder with a quote in its name |
+| Arena presets | `presets/arena/**.xml` is what `presets/arena.json` builds to |
 | `tools/sweep.py` | all **20** swept controls measurably change the picture |
 | shaders | all 3 compile through `glslc`, not merely through Apple's driver |
 | the bundle | a local build is universal (`x86_64 arm64`), exports `plugMain` and ad-hoc signs; `oxbow` reports `SW Readout` / `RO01` / `effect` and renders 120 frames through `plugMain` |
@@ -257,6 +299,15 @@ Render cost, 60 frames after a warm-up with `glFinish` both sides, at the defaul
 **0.278 ms** at 720p, **0.517 ms** at 1080p, **0.902 ms** at 1440p and **2.274 ms** at
 4K, which is a seventh of a 60 fps frame at 4K. Those are macOS figures and only macOS
 figures.
+
+### In Resolume Arena — v0.2.1, 28 November 2026
+
+**macOS.** A local build on the M4 Max above, in **Resolume Arena 7.29**, driven
+through Arena's REST API: all six [presets](#presets) are listed in the effect's preset
+menu, and each one recalls exactly the values it was written with. `tools/verify.sh`
+passes on the same code.
+
+**Windows.** WINDOWS_PENDING
 
 ### In Resolume Arena, on Windows — 21 September 2026
 
@@ -276,7 +327,7 @@ in beside Arena. The plugin reported the context itself:
 | check | result, in **Resolume Arena 7.27.1** (build 15990) unless noted |
 | --- | --- |
 | Arena registers it | `/api/v1/effects` lists **`SW Readout`** among 112 video effects, under its FFGL id **`RO01`** as `idstring`, with the description the plugin declares |
-| Arena loads the DLL | `%LOCALAPPDATA%\readout\` holds `plugin loaded build=<stamp>`, the stamp of the DLL built minutes earlier |
+| Arena loads the DLL | `%LOCALAPPDATA%\readout\` holds `plugin loaded build=<stamp>`, the stamp of the DLL built minutes earlier (that build wrote it from the constructor; from v0.2.1 `InitGL` does) |
 | Arena instantiates it, and the shaders compile | applied from Arena's own effects browser: the diag log shows the Mesa 4.5 Core Profile line and then `initialised`, and Arena drew its inspector for it, groups and all |
 | `oxbow selftest`, x64 | **120 frames, gl error 0x0, PASS**, with **921,600 of 921,600** pixels lit (100%) |
 | the diag log | clean of WARN, ERROR and FAIL |
@@ -290,20 +341,27 @@ the detection decided milliseconds there. So the trap is real in Arena and the
 detection handles it. What wasn't read back is this plugin's own in-Arena vote: the
 milliseconds line came from a sibling's log, not from `readout`'s.
 
-**What is not established.** It has **never run on a GPU in Resolume** (the Windows
-run was llvmpipe, a software rasteriser) and it has **never been instantiated in
-Arena on macOS**. Nothing was timed on Windows: there's no frame timing from win-lab
-at all, so whether the render cost above survives a real host is an open question. The
-effect was applied to the **composition**, not to a clip (`/api/v1/…/clips/1` still
-showed only `Transform` afterwards), so the proof of instantiation is the diag log, not
-the clip's effect list. No long session, no composition save or reload and no preset
-recall in the host were exercised. No real audio reached the plugin in Arena: the audio
-path has still only seen the harness's synthetic spectrum, never Resolume's FFT, and
-the 64-bin mapping is still assumed rather than measured. Beat and Bar have only seen a
-synthetic 120 bpm transport. Resolume has no Linux build, so neither does the FFGL
-plugin. There's no user guide and no factory presets. Nothing has been through a
-show. The [browser demo](#try-it-in-your-browser) is a WebGL2 port and proves nothing
-about the plugin; it's there to be looked at, not cited.
+**What is not established.** The 21 September Windows run was llvmpipe, a software
+rasteriser, and timed nothing: there's no frame timing from win-lab at all. The render
+cost above is the harness's, so whether it survives a real host is an open question.
+On that run the effect was applied to the **composition**, not to a clip
+(`/api/v1/…/clips/1` still showed only `Transform` afterwards), so the proof of
+instantiation is the diag log, not the clip's effect list, and no long session,
+composition save or reload or preset recall was exercised; preset recall has since been,
+on macOS. No real audio has reached the plugin in Arena: the audio path has still only
+seen the harness's synthetic spectrum, never Resolume's FFT, and the 64-bin mapping is
+still assumed rather than measured. Beat and Bar have only seen a synthetic 120 bpm
+transport. Resolume has no Linux build, so neither does the FFGL plugin. There's no
+user guide. Nothing has been through a show. The
+[browser demo](#try-it-in-your-browser) is a WebGL2 port and proves nothing about the
+plugin; it's there to be looked at, not cited.
+
+**Known, not fixed.** The frame ring is 8 bits a channel (RGBA8), so a 16-bit or float
+composition loses its extra precision, and anything above white, on the way through
+the Resolume build. And on a semi-transparent pixel, Mains (whose light rises above 1)
+and the flash can push the colour above the alpha, which isn't valid premultiplied
+output; both builds do the same arithmetic there. Opaque pictures aren't affected by the
+second.
 
 ### The OpenFX build — from v0.2.0
 
@@ -371,6 +429,12 @@ clock and a synthetic transport:
 ./build/rotest --global
 ./build/rotest --jello
 ./build/rotest --mirror                                # the OpenFX CPU readout matches the GPU
+./build/rotest --skew --repeat 3                       # each frame drawn three times, as Resolume does
+./build/rotest --release                               # the audio shake rings out by time, not by draw
+./build/rotest --depth                                 # a new ring depth keeps the history
+./build/rotest --jump                                  # a jump in the clock is not a frame period
+./build/rotest --glstate                               # the host's GL state comes back as it was
+./build/rotest --construct                             # a constructor takes microseconds, no disk
 ./build/rotest --bench                                 # 720p through 4K
 python3 tools/sweep.py                                 # no control is silently dead
 tools/verify.sh                                        # all of it, on a fresh universal build

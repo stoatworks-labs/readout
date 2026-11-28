@@ -58,6 +58,20 @@ Read `AGENTS.md` before changing the sample window, the ring or the flash schedu
 - Global on returns the input bit-exactly: `./build/rotest --global`
 - A shake at f wobbles at `1/f / T_read`: `./build/rotest --jello`
 - The OpenFX build's CPU readout matches the GPU frame for frame: `./build/rotest --mirror`
+- The audio follower releases by time, not by draw: `./build/rotest --release`
+- A new ring depth keeps the history, and jitter does not reallocate it: `./build/rotest --depth`
+- A jump in the host's clock is not a frame period: `./build/rotest --jump`
+- Every draw hands the host's GL state back: `./build/rotest --glstate`
+- A constructor takes microseconds and makes no folder: `./build/rotest --construct`
+  (run it alone or first; it times the first construction in the process)
+- Draw every frame N times at the same host time, as Resolume does: `--repeat N`
+  (`./build/rotest --skew --repeat 3`); move each frame's time by up to MS either way:
+  `--jitter MS`
+- `verify.sh`'s physics step runs those eleven (global skew band flicker jello mirror
+  release depth jump glstate construct), each with `READOUT_LOG_DIR` pointed at a fresh
+  folder with a quote in its name; its "repeat" step runs `--skew` and `--mirror` at
+  `--repeat 3` and checks six configurations render byte-identical drawn once and
+  three times a frame
 - Stricter than Resolve's Fusion page: `OFXHOST=<a test host with --quirks fusion> tools/verify.sh`
   — the step skips when no such host is found (the bridge's stock ofxprobe has none)
 - No dead controls: `python3 tools/sweep.py` (`--size WxH`, `--jobs N`)
@@ -90,7 +104,21 @@ Read `AGENTS.md` before changing the sample window, the ring or the flash schedu
   is not one. `Ring.cpp`.
 - **The frame period is measured from the host's own deltas**, not assumed. It is what
   turns milliseconds of readout into frames of ring; assume 60 and every skew is wrong
-  at 50.
+  at 50. A step longer than `kMaxFrameDelta` (0.25 s) is a stall, not a period, and is
+  not averaged in.
+- **Resolume draws each instant two or three times** (preview, output, thumbnails)
+  with the same `SetTime`. A draw whose host time has not moved is a repeat: it reads
+  out the ring it has and advances nothing (ring, frame period, audio follower, flash
+  schedule). More than `kMaxRepeats` (8) in a row is a stopped clock and counts as
+  frames again. Before 0.2.1 every draw was a frame, and a one-frame readout showed no
+  skew at all in Resolume.
+- **The ring grows at once and shrinks only after 60 new frames** that did not need
+  the depth, and a new depth at the same size keeps the frames it holds (`Ring::Ensure`
+  copies them across). Only a new picture size empties it.
+- **A constructor must take microseconds**: Arena 7.29 deinitialises one instance on
+  another thread while it constructs the next. No `diag::init()`, no shell and no disk
+  work there; the log is opened in `InitGL`. The one exception is the preset
+  installer below, which runs once per process at Arena's plugin scan.
 - **`FFGLShader::Set` has no array overload.** `ShakeHz`, `ShakePhase`, `ShakeAmp`,
   `FlashPulse` and `FlashRGB` go through `glUniform*fv` directly.
 - **Parameter names must be unique** — `--set` and the sweep find them by name.
@@ -106,11 +134,44 @@ Read `AGENTS.md` before changing the sample window, the ring or the flash schedu
 - macOS build must be universal. Verify with `lipo`, never the build log.
 - FFGL id is `RO01`, display name `SW Readout` (16 characters, the host's limit).
 
+## Presets (Resolume's own menu)
+- Six Arena-native presets, written on first load into
+  `Documents/Resolume Arena/Presets/Video Effects/SW Readout/` (`Resolume Avenue` in
+  Avenue) by `source/ArenaPresets.{h,cpp}`, under a ledger in
+  `~/Library/Application Support/Stoatworks/arena-presets/RO01-arena.txt`
+  (`%APPDATA%\Stoatworks\arena-presets\` on Windows). It replaces only a preset it wrote
+  and nobody edited; a deleted one stays deleted; deleting the folder brings them all
+  back; `STOATWORKS_ARENA_PRESETS=off` stops it writing anything. Nothing outside Arena
+  and Avenue.
+- `source/ArenaPresets.{h,cpp}` and `cmake/ArenaPresets.cmake` are **vendored** from
+  `stoatworks-backend/resolume-presets`: fix the master and re-run its `sync.sh`, never
+  the copy here.
+- To change a preset: edit `presets/arena.json` (what it leaves alone is its `keep`
+  list: Mix, Audio, Audio Drive, Audio Band, Opacity), then
+  `python3 <stoatworks-backend>/resolume-presets/arena_presets.py build .` to regenerate
+  `presets/arena/**.xml`, commit both, and **reconfigure** CMake: the XML is read at
+  configure time. `presets/arena-schema.json` is Arena's own names and ranges, from the
+  kit's `harvest`; do not hand-edit it.
+- `tools/verify.sh`'s "Arena presets" step runs `arena_presets.py build . --check`
+  (kit at `ARENA_PRESETS_KIT`, default
+  `~/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py`) and
+  fails if the XML is stale. With no kit there it prints "skipped" and the XML is
+  unchecked.
+- In a running Arena, `arena_presets.py check <worktree>` lists the presets over REST
+  and recalls each one. Keep preset names stable once shipped: the installer never
+  deletes a preset a release drops.
+
 ## Not done yet
-- **Never run on a GPU in Resolume, and never instantiated in Arena on macOS.** It was
-  registered, loaded and instantiated in Arena 7.27.1 on Windows on 2026-09-21, on Mesa
-  llvmpipe, with the shaders compiling — no GPU, and nothing timed there. Everything
-  numeric is still measured offline on macOS, plus an `oxbow` load. No user guide.
+- **Arena 7.29 on macOS, 2026-11-28, v0.2.1**: instantiated on an Apple M4 Max on a local
+  build, driven through Arena's REST API; all six presets listed and recalled exactly,
+  and `tools/verify.sh` passed. WINDOWS_PENDING Earlier, it was registered, loaded and
+  instantiated in Arena 7.27.1 on Windows on 2026-09-21, on Mesa llvmpipe, with the
+  shaders compiling: no GPU, and nothing timed there. Everything numeric about the FFGL
+  build is still measured offline on macOS, plus an `oxbow` load. Resolume's own audio
+  has never reached it. No user guide.
+- **Known, not fixed**: the ring is RGBA8, so a 16-bit or float composition is held at
+  8 bits a channel; and on a semi-transparent pixel Mains (light above 1) and the flash
+  can push colour above alpha, which is not valid premultiplied output.
 - **The OpenFX build has been in one real host: Resolve 21.1's Fusion page on macOS.**
   The first build failed there (no frame rate on its clips); the fixed one renders there
   byte-identical to the test host at 24 fps (2026-10-04, frames 0–5, earlier frames
@@ -133,4 +194,10 @@ Read `AGENTS.md` before changing the sample window, the ring or the flash schedu
 `source/Diag.{h,cpp}` — log file only, no crash handler (this runs inside Resolume).
 
     ~/Library/Logs/readout/readout.YYYY-MM-DD.log        (macOS)
-    %LOCALAPPDATA%\readout\readout.YYYY-MM-DD.log        (Windows)
+    %LOCALAPPDATA%\readout\logs\readout.YYYY-MM-DD.log   (Windows)
+
+`READOUT_LOG_DIR` overrides the folder. The first `diag::init()` in a process makes it
+(with `mkdir(2)`, not a shell) and writes `plugin loaded build=<stamp>`. That is
+`InitGL`, not the constructor, since 0.2.1, except in Resolume when the preset
+installer has something to log: its one line comes from the first constructor and opens
+the log early.
