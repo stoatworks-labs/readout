@@ -69,6 +69,13 @@ public:
 	/// table differs, which is what lets `rotest --jello` measure a period.
 	void SetShakeForTest( float hz, float amplitude );
 
+	/// Audio test hook: the band level the shake is driven by, after the
+	/// follower. Read-only, so `rotest --release` can watch it decay.
+	float AudioLevelForTest() const
+	{
+		return audioLevel;
+	}
+
 	/// Everything the operator can reach, in the order Resolume shows them.
 	enum ParamID : FFUInt32
 	{
@@ -157,6 +164,19 @@ private:
 	//--- the ring ------------------------------------------------------------
 	int head   = 0;///< the layer holding the newest frame
 	int filled = 0;///< how many layers hold a frame at all
+
+	/// New frames in a row for which a shallower ring would have done. The
+	/// ring grows at once and shrinks only once this reaches kShrinkFrames,
+	/// so a depth on a four-slot boundary does not reallocate on every wobble
+	/// of the measured frame period.
+	int shallowFrames = 0;
+
+	//--- repeats -------------------------------------------------------------
+	/// Resolume draws each instant two or three times (preview, output,
+	/// thumbnails) with the same SetTime. The raw host time of the last NEW
+	/// instant, and how many repeats of it have been drawn since.
+	double lastHostTime = -1.0;
+	int repeatRun       = 0;
 
 	//--- the clock -----------------------------------------------------------
 	// Resolume sends SetTime in MILLISECONDS; this repo's harness sends

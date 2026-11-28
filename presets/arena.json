@@ -1,0 +1,141 @@
+{
+  "SW Readout": {
+    "kind": "effect",
+    "uid": "RO01",
+    "keep": [
+      "Mix",
+      "Audio",
+      "Audio Drive",
+      "Audio Band",
+      "Opacity"
+    ],
+    "presets": [
+      {
+        "name": "Phone Pan",
+        "params": {
+          "Global": false,
+          "Direction": "Top Down",
+          "Interpolation": "Blend",
+          "Amount": 0.0,
+          "Frequency": 0.376,
+          "Rotation": 0.0,
+          "Trigger": "Off",
+          "Interval": 0.624,
+          "Length": 0.565,
+          "Phase": 0.3,
+          "Level": 0.5,
+          "Colour": "White",
+          "Mains": "Off",
+          "Depth": 0.5,
+          "Readout Time": 0.831,
+          "Exposure": 0.2
+        }
+      },
+      {
+        "name": "Jello Drone",
+        "params": {
+          "Global": false,
+          "Direction": "Top Down",
+          "Interpolation": "Blend",
+          "Amount": 0.626,
+          "Frequency": 0.734,
+          "Rotation": 0.5,
+          "Trigger": "Off",
+          "Interval": 0.624,
+          "Length": 0.565,
+          "Phase": 0.3,
+          "Level": 0.5,
+          "Colour": "White",
+          "Mains": "Off",
+          "Depth": 0.5,
+          "Readout Time": 0.831,
+          "Exposure": 0.05
+        }
+      },
+      {
+        "name": "Flash Bands",
+        "params": {
+          "Global": false,
+          "Direction": "Top Down",
+          "Interpolation": "Blend",
+          "Amount": 0.0,
+          "Frequency": 0.376,
+          "Rotation": 0.0,
+          "Trigger": "Beat",
+          "Interval": 0.624,
+          "Length": 0.827,
+          "Phase": 0.5,
+          "Level": 0.75,
+          "Colour": "White",
+          "Mains": "Off",
+          "Depth": 0.5,
+          "Readout Time": 0.901,
+          "Exposure": 0.1
+        }
+      },
+      {
+        "name": "Mains Flicker 50",
+        "params": {
+          "Global": false,
+          "Direction": "Top Down",
+          "Interpolation": "Blend",
+          "Amount": 0.0,
+          "Frequency": 0.376,
+          "Rotation": 0.0,
+          "Trigger": "Off",
+          "Interval": 0.624,
+          "Length": 0.565,
+          "Phase": 0.3,
+          "Level": 0.5,
+          "Colour": "White",
+          "Mains": "50 Hz",
+          "Depth": 0.4,
+          "Readout Time": 0.831,
+          "Exposure": 0.025
+        }
+      },
+      {
+        "name": "Ribbons",
+        "params": {
+          "Global": false,
+          "Direction": "Top Down",
+          "Interpolation": "Hold",
+          "Amount": 0.0,
+          "Frequency": 0.376,
+          "Rotation": 0.0,
+          "Trigger": "Off",
+          "Interval": 0.624,
+          "Length": 0.565,
+          "Phase": 0.3,
+          "Level": 0.5,
+          "Colour": "White",
+          "Mains": "Off",
+          "Depth": 0.5,
+          "Readout Time": 1.0,
+          "Exposure": 0.0
+        }
+      },
+      {
+        "name": "Sideways Sensor",
+        "params": {
+          "Global": false,
+          "Direction": "Left Right",
+          "Interpolation": "Blend",
+          "Amount": 0.0,
+          "Frequency": 0.376,
+          "Rotation": 0.0,
+          "Trigger": "Off",
+          "Interval": 0.624,
+          "Length": 0.565,
+          "Phase": 0.3,
+          "Level": 0.5,
+          "Colour": "White",
+          "Mains": "Off",
+          "Depth": 0.5,
+          "Readout Time": 0.901,
+          "Exposure": 0.1
+        }
+      }
+    ]
+  }
+}

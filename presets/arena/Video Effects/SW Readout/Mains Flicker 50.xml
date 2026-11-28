@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<Preset name="Mains Flicker 50" uniqueId="RO01" className="SW Readout">
+  <versionInfo name="Resolume Arena" majorVersion="7" minorVersion="29" microVersion="0" revision="33052"/>
+  <RenderPass name="SW Readout" type="DryWetEffect" uniqueTypeId="RO01" uniqueId="9251339738935" baseType="DryWetEffect">
+    <Params name="Params">
+    </Params>
+    <RenderPass name="SW Readout" type="FFGLEffect" uniqueTypeId="RO01" uniqueId="7680364927912" baseType="Effect" dwType="Effect">
+      <Params name="Params">
+        <ParamRange name="Readout Time" T="DOUBLE" default="0.7316756248474121" value="0.831">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Exposure" T="DOUBLE" default="0.10000000894069672" value="0.025">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamChoice name="Direction" T="FLOAT" default="0" value="0" storeChoices="0"/>
+        <ParamChoice name="Interpolation" T="FLOAT" default="0" value="0" storeChoices="0"/>
+        <Param name="Global" T="BOOL" default="0" value="0"/>
+        <ParamRange name="Amount" T="DOUBLE" default="0" value="0">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Frequency" T="DOUBLE" default="0.3758036494255066" value="0.376">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Rotation" T="DOUBLE" default="0" value="0">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamChoice name="Trigger" T="FLOAT" default="0" value="0" storeChoices="0"/>
+        <ParamRange name="Interval" T="DOUBLE" default="0.6240000128746033" value="0.624">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Length" T="DOUBLE" default="0.5654119849205017" value="0.565">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Phase" T="DOUBLE" default="0.30000001192092896" value="0.3">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Level" T="DOUBLE" default="0.5" value="0.5">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamChoice name="Colour" T="FLOAT" default="0" value="0" storeChoices="0"/>
+        <ParamChoice name="Mains" T="FLOAT" default="0" value="1" storeChoices="0"/>
+        <ParamRange name="Depth" T="DOUBLE" default="0.5" value="0.4">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+      </Params>
+      <FFGLPlugin name="FFGLPlugin" uniqueId="RO01"/>
+    </RenderPass>
+  </RenderPass>
+</Preset>

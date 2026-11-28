@@ -29,6 +29,15 @@ namespace readout
 	long as it is in the window, so undefined texture memory would sit on the
 	programme feed rather than flicker for a frame), and free the texture
 	yourself -- there is no SDK object underneath this one to forget to.
+
+	A new DEPTH at the same picture size keeps the history: the newest frames
+	are copied across, oldest first, and `head` and `filled` are rewritten to
+	match. Before, a reshape emptied the ring, and the depth follows the
+	measured frame period -- so a window sitting on a four-slot boundary (60 ms
+	+ 40 ms is exactly 6 frames at 60 fps) emptied it every time host jitter
+	nudged the period across, and the skew collapsed to the newest frame for
+	the frames after. A new picture SIZE still empties it: those frames are of
+	a different picture.
 */
 class Ring
 {
@@ -37,10 +46,15 @@ public:
 
 	/// Allocate at this size and depth, reusing the existing texture if it
 	/// already matches. Returns false when the driver would not give us the
-	/// memory. A reshape empties the ring: the layer indexing is modulo the
-	/// depth, so a different depth does not shuffle the contents, it files
-	/// every one of them under the wrong age.
-	bool Ensure( GLsizei width, GLsizei height, int slots );
+	/// memory.
+	///
+	/// `head` and `filled` are the caller's ring state, and a reshape rewrites
+	/// them. The layer indexing is modulo the depth, so the layers cannot
+	/// simply be kept: at the same size the newest min( filled, slots ) frames
+	/// are copied into the new texture in age order; at a new size the ring
+	/// starts empty. Either way the host's framebuffer bindings, viewport and
+	/// clear colour are as they were when this returns.
+	bool Ensure( GLsizei width, GLsizei height, int slots, int& head, int& filled );
 
 	/// Bind the FBO to draw into the slot the newest frame belongs in, and
 	/// set the viewport to the ring's size. Pair with `EndCapture`.
@@ -67,8 +81,8 @@ public:
 		return slots;
 	}
 
-	/// True when the last `Ensure` reshaped the ring, so the caller can reset
-	/// its head and fill count. Cleared by the next `Ensure`.
+	/// True when the last `Ensure` reallocated the ring (and so rewrote the
+	/// caller's head and fill count). Cleared by the next `Ensure`.
 	bool WasReshaped() const
 	{
 		return reshaped;

@@ -16,8 +16,18 @@
 		rotest --global                 Global on returns the input bit-exactly
 		rotest --jello                  a sinusoidal shake wobbles at 1/f / T_read of the frame
 		rotest --mirror                 the OpenFX build's CPU readout matches this GPU one
+		rotest --release                the audio follower releases by time, not by draw
+		rotest --depth                  a change of ring depth keeps the history
+		rotest --jump                   a jump in the clock is not a frame period
+		rotest --glstate                every draw hands the host's GL state back
+		rotest --construct              a constructor takes microseconds and no I/O
 		rotest --bench                  the render cost
 		rotest --pipe                   raw frames in, raw frames out
+
+	`--repeat N` draws every frame N times at the same time, as Resolume does
+	for its preview, output and thumbnails; every other option still applies,
+	so `rotest --skew --repeat 3` asks whether the skew survives it. `--jitter
+	MS` moves each frame's time by up to that many milliseconds either way.
 
 	Every check drives a synthetic 60 fps clock through `SetTime`, so one host
 	frame is exactly 16.667 ms and "a readout of one frame" means exactly that.
@@ -46,18 +56,28 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <map>
 #include <sstream>
 #include <string>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
+
+#include "Diag.h"
 
 using namespace readout;
 
 namespace
 {
+/// `--repeat N`: every frame is drawn N times at the same host time.
+int g_repeats = 1;
+
+/// `--jitter MS`: each frame's time moves by up to this either way.
+double g_jitterMs = 0.0;
+
 //---------------------------------------------------------------------------
 // A PNG writer. zlib ships with the OS, so this is a few chunk headers and a
 // CRC rather than a dependency.
@@ -501,6 +521,33 @@ struct Session
 	float audio   = -1.0f;///< spectrum level, or negative for none
 	int fireFrame = -1;   ///< press Fire before this frame, or never
 
+	int repeats       = g_repeats; ///< draws per frame, all at the same time
+	double jitterMs   = g_jitterMs;///< each frame's time moved by up to this
+	double timeOffset = 0.0;       ///< added to every frame's time: a jump
+
+	/// --glstate: before every draw put the context in a state of the host's
+	/// choosing, and after it count every way the plugin left it different.
+	bool checkState = false;
+	std::map< std::string, int > leaks;
+	int stateChecks = 0;
+
+	/// A frame's host time: frame / fps, moved by the jitter and the offset.
+	/// The jitter is a hash of the frame number, so a run is repeatable.
+	double timeOf( int frame ) const
+	{
+		double seconds = static_cast< double >( frame ) / fps + timeOffset;
+		if( jitterMs > 0.0 && frame > 0 )
+		{
+			uint32_t h = static_cast< uint32_t >( frame ) * 2654435761u;
+			h ^= h >> 15;
+			h *= 2246822519u;
+			h ^= h >> 13;
+			const double unit = static_cast< double >( h & 0xffffu ) / 65535.0 * 2.0 - 1.0;
+			seconds += unit * jitterMs / 1000.0;
+		}
+		return seconds;
+	}
+
 	bool begin( int w, int h )
 	{
 		width  = w;
@@ -538,28 +585,11 @@ struct Session
 		return true;
 	}
 
-	/// Render one frame of `pixels` (top row first) at frame number `frame`.
+	/// Render one frame of `pixels` (top row first) at frame number `frame`,
+	/// drawn `repeats` times at the same host time.
 	bool render( int frame, const std::vector< unsigned char >& pixels )
 	{
-		const double seconds = static_cast< double >( frame ) / fps;
-
-		//A synthetic clock, and it has to be synthetic: left to the wall
-		//clock the harness renders a hundred frames in a few milliseconds,
-		//so the plugin measures a frame period of nothing and a readout of
-		//twenty milliseconds becomes thousands of frames of ring. The unit
-		//is declared rather than inferred.
-		plugin.SetClockScaleForTest( 1.0 );
-		plugin.SetTime( seconds );
-
-		//Four beats to the bar at 120 bpm is two seconds.
-		const double bars = seconds / 2.0;
-		plugin.SetBeatInfo( 120.0f, static_cast< float >( bars - std::floor( bars ) ) );
-
-		if( audio >= 0.0f )
-			injectSpectrum( plugin, fftIndex, audio, seconds );
-
-		if( frame == fireFrame && fireIndex >= 0 )
-			plugin.SetFloatParameter( static_cast< unsigned int >( fireIndex ), 1.0f );
+		const double seconds = timeOf( frame );
 
 		//Flipped on the way in: a picture arrives top row first and GL wants
 		//bottom row first.
@@ -568,11 +598,38 @@ struct Session
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, flipped.data() );
 		glBindTexture( GL_TEXTURE_2D, 0 );
 
-		glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
-		glViewport( 0, 0, width, height );
-		glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
-		glClear( GL_COLOR_BUFFER_BIT );
-		const bool ok = plugin.ProcessOpenGL( &process ) == FF_SUCCESS;
+		if( frame == fireFrame && fireIndex >= 0 )
+			plugin.SetFloatParameter( static_cast< unsigned int >( fireIndex ), 1.0f );
+
+		bool ok = true;
+		for( int draw = 0; draw < std::max( 1, repeats ) && ok; ++draw )
+		{
+			//A synthetic clock, and it has to be synthetic: left to the wall
+			//clock the harness renders a hundred frames in a few milliseconds,
+			//so the plugin measures a frame period of nothing and a readout of
+			//twenty milliseconds becomes thousands of frames of ring. The unit
+			//is declared rather than inferred. A repeat restates all of it,
+			//the way the host does for each view of one instant.
+			plugin.SetClockScaleForTest( 1.0 );
+			plugin.SetTime( seconds );
+
+			//Four beats to the bar at 120 bpm is two seconds.
+			const double bars = seconds / 2.0;
+			plugin.SetBeatInfo( 120.0f, static_cast< float >( bars - std::floor( bars ) ) );
+
+			if( audio >= 0.0f )
+				injectSpectrum( plugin, fftIndex, audio, seconds );
+
+			glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
+			glViewport( 0, 0, width, height );
+			glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
+			glClear( GL_COLOR_BUFFER_BIT );
+			if( checkState )
+				setHostState();
+			ok = plugin.ProcessOpenGL( &process ) == FF_SUCCESS;
+			if( checkState )
+				compareHostState();
+		}
 
 		if( frame == fireFrame && fireIndex >= 0 )
 			plugin.SetFloatParameter( static_cast< unsigned int >( fireIndex ), 0.0f );
@@ -580,6 +637,116 @@ struct Session
 		if( !ok )
 			std::fprintf( stderr, "ProcessOpenGL failed on frame %d\n", frame );
 		return ok;
+	}
+
+	/// A new picture size for the same plugin instance, as a host does when
+	/// the composition changes size.
+	void resize( int w, int h )
+	{
+		if( outputFBO )
+			glDeleteFramebuffers( 1, &outputFBO );
+		if( outputTexture )
+			glDeleteTextures( 1, &outputTexture );
+		if( sourceTexture )
+			glDeleteTextures( 1, &sourceTexture );
+		width         = w;
+		height        = h;
+		sourceTexture = makeTexture( width, height, nullptr );
+		outputTexture = makeTexture( width, height, nullptr );
+		outputFBO     = makeFramebuffer( outputTexture );
+		inputStruct.Width = inputStruct.HardwareWidth = static_cast< FFUInt32 >( width );
+		inputStruct.Height = inputStruct.HardwareHeight = static_cast< FFUInt32 >( height );
+		inputStruct.Handle                              = sourceTexture;
+		process.HostFBO                                 = outputFBO;
+	}
+
+	/// Distinctive where the plugin must preserve a value, FFGL's default
+	/// where the plugin is entitled to assume one (every binding 0, unit 0).
+	static constexpr GLfloat kHostClear[ 4 ] = { 0.25f, 0.5f, 0.75f, 1.0f };
+	static constexpr int kHostUnits          = 8;
+	GLint hostViewport[ 4 ]                  = {};
+
+	void setHostState()
+	{
+		while( glGetError() != GL_NO_ERROR )
+		{
+		}
+		hostViewport[ 0 ] = 3;
+		hostViewport[ 1 ] = 2;
+		hostViewport[ 2 ] = width - 5;
+		hostViewport[ 3 ] = height - 4;
+		glViewport( hostViewport[ 0 ], hostViewport[ 1 ], hostViewport[ 2 ], hostViewport[ 3 ] );
+		glClearColor( kHostClear[ 0 ], kHostClear[ 1 ], kHostClear[ 2 ], kHostClear[ 3 ] );
+		glPixelStorei( GL_PACK_ALIGNMENT, 8 );
+		glPixelStorei( GL_UNPACK_ALIGNMENT, 2 );
+		glDisable( GL_BLEND );
+		glUseProgram( 0 );
+		glBindVertexArray( 0 );
+		glBindBuffer( GL_ARRAY_BUFFER, 0 );
+		for( int unit = kHostUnits - 1; unit >= 0; --unit )
+		{
+			glActiveTexture( GL_TEXTURE0 + static_cast< GLenum >( unit ) );
+			glBindTexture( GL_TEXTURE_2D, 0 );
+			glBindTexture( GL_TEXTURE_2D_ARRAY, 0 );
+		}
+	}
+
+	void compareHostState()
+	{
+		++stateChecks;
+		GLint value         = 0;
+		GLint viewport[ 4 ] = {};
+		GLfloat clear[ 4 ]  = {};
+
+		glGetIntegerv( GL_READ_FRAMEBUFFER_BINDING, &value );
+		if( static_cast< GLuint >( value ) != outputFBO )
+			++leaks[ "read framebuffer" ];
+		glGetIntegerv( GL_DRAW_FRAMEBUFFER_BINDING, &value );
+		if( static_cast< GLuint >( value ) != outputFBO )
+			++leaks[ "draw framebuffer" ];
+		glGetIntegerv( GL_VIEWPORT, viewport );
+		if( std::memcmp( viewport, hostViewport, sizeof( viewport ) ) != 0 )
+			++leaks[ "viewport" ];
+		glGetFloatv( GL_COLOR_CLEAR_VALUE, clear );
+		if( std::memcmp( clear, kHostClear, sizeof( clear ) ) != 0 )
+			++leaks[ "clear colour" ];
+		glGetIntegerv( GL_PACK_ALIGNMENT, &value );
+		if( value != 8 )
+			++leaks[ "GL_PACK_ALIGNMENT" ];
+		glGetIntegerv( GL_UNPACK_ALIGNMENT, &value );
+		if( value != 2 )
+			++leaks[ "GL_UNPACK_ALIGNMENT" ];
+		if( glIsEnabled( GL_BLEND ) )
+			++leaks[ "blend enabled" ];
+		glGetIntegerv( GL_CURRENT_PROGRAM, &value );
+		if( value != 0 )
+			++leaks[ "program" ];
+		glGetIntegerv( GL_VERTEX_ARRAY_BINDING, &value );
+		if( value != 0 )
+			++leaks[ "VAO" ];
+		glGetIntegerv( GL_ARRAY_BUFFER_BINDING, &value );
+		if( value != 0 )
+			++leaks[ "array buffer" ];
+		glGetIntegerv( GL_ACTIVE_TEXTURE, &value );
+		if( value != GL_TEXTURE0 )
+			++leaks[ "active texture unit" ];
+
+		//Reading a unit's binding means selecting it, which is itself state:
+		//put unit 0 back afterwards so this check does not leak either.
+		for( int unit = 0; unit < kHostUnits; ++unit )
+		{
+			glActiveTexture( GL_TEXTURE0 + static_cast< GLenum >( unit ) );
+			glGetIntegerv( GL_TEXTURE_BINDING_2D, &value );
+			if( value != 0 )
+				++leaks[ "2D texture on unit " + std::to_string( unit ) ];
+			glGetIntegerv( GL_TEXTURE_BINDING_2D_ARRAY, &value );
+			if( value != 0 )
+				++leaks[ "array texture on unit " + std::to_string( unit ) ];
+		}
+		glActiveTexture( GL_TEXTURE0 );
+
+		if( glGetError() != GL_NO_ERROR )
+			++leaks[ "a GL error" ];
 	}
 
 	/// The output, top row first.
@@ -1276,6 +1443,480 @@ int runMirror( int width, int height )
 }
 
 //---------------------------------------------------------------------------
+// --release
+//
+// The audio follower is fast up and slow down: a band that falls silent
+// decays by exp( -t / 120 ms ). By TIME, not by draw. Two ways a host can
+// draw without time passing, and neither may release anything:
+//
+//   - Resolume draws each instant two or three times, with SetTime repeating
+//     the same time. The follower used to release IN FULL whenever dt was 0,
+//     so the second draw of every instant snapped it to the raw spectrum and
+//     the shake never rang out at all.
+//   - A clock that stops (more repeats in a row than any host draws, which
+//     the plugin then counts as frames again, each with dt = 0).
+//
+// Each case holds a steady spectrum for 30 frames, drops it to silence, and
+// reads the follower's level after six new frames: exp( -6 / 60 / 0.12 ).
+//---------------------------------------------------------------------------
+int runRelease( int width, int height )
+{
+	const double tau     = 0.12;
+	const int steady     = 30;
+	const int after      = 6;
+	const double fps     = 60.0;
+	const double expect  = std::exp( -static_cast< double >( after ) / fps / tau );
+	const float loud     = 0.5f;
+
+	struct Case
+	{
+		const char* name;
+		int repeats;
+		int stoppedDraws;///< draws at one time, after the drop and before the six frames
+	};
+	const Case cases[] = {
+		{ "one draw a frame          ", 1, 0 },
+		{ "three draws a frame       ", 3, 0 },
+		{ "clock stopped for 20 draws", 1, 20 },
+	};
+
+	int failures = 0;
+	for( const Case& c : cases )
+	{
+		Session session;
+		session.repeats = c.repeats;
+		Readout& p      = session.plugin;
+		set( p, "Audio Drive", 0.5f );
+		set( p, "Amount", 0.0f );
+		set( p, "Trigger", 0.0f );
+		if( !session.begin( width, height ) )
+			return 1;
+
+		const auto spectrum = [ & ]( float value ) {
+			for( int i = 0; i < Readout::kAudioBins; ++i )
+				p.SetParamElementValue( static_cast< unsigned int >( session.fftIndex ), static_cast< unsigned int >( i ),
+				                        value );
+		};
+
+		const std::vector< unsigned char > flat = buildFlat( width, height, 0.5f );
+		int frame = 0;
+		spectrum( loud );
+		for( ; frame < steady; ++frame )
+			if( !session.render( frame, flat ) )
+				return 1;
+		const double before = p.AudioLevelForTest();
+
+		spectrum( 0.0f );
+		double held = before;
+		if( c.stoppedDraws > 0 )
+		{
+			//The same frame number is the same host time: a clock that stopped.
+			for( int i = 0; i < c.stoppedDraws; ++i )
+				if( !session.render( frame - 1, flat ) )
+					return 1;
+			held = p.AudioLevelForTest();
+		}
+		for( int i = 0; i < after; ++i, ++frame )
+			if( !session.render( frame, flat ) )
+				return 1;
+		const double ratio = before > 0.0 ? p.AudioLevelForTest() / before : 0.0;
+		session.end();
+
+		const bool heldOk = c.stoppedDraws == 0 || std::fabs( held - before ) <= 1e-6;
+		const bool ok     = before > 0.1 && heldOk && std::fabs( ratio - expect ) <= 0.01;
+		std::printf( "release %s level %.4f, after %d frames %.4f of it, expected %.4f", c.name, before, after, ratio,
+		             expect );
+		if( c.stoppedDraws > 0 )
+			std::printf( "; %.4f after %d draws with no time passing, expected %.4f", held, c.stoppedDraws, before );
+		std::printf( "  %s\n", ok ? "ok" : "FAILED" );
+		if( !ok )
+			++failures;
+	}
+
+	std::printf( "%s\n", failures == 0 ? "release: the audio follower releases by time, not by draw" : "release: FAILURES" );
+	return failures == 0 ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
+// --depth
+//
+// The ring's depth follows the window in frames, and so the MEASURED frame
+// period. A reshape used to empty it, which is right for a new picture size
+// and wrong for a new depth: the frames held are still the right frames.
+// Three things a depth change must not do:
+//
+//   1. lose the history on a drag. Defaults for 12 frames (a 4-deep ring),
+//      then the longest window (8 deep): the frames after are compared with
+//      the OpenFX build's CPU readout, fed exactly the frames the ring held
+//      -- the four it had and every one since. An emptied ring reads only the
+//      newest frame and is tens of levels out.
+//   2. lose it on a shrink. The longest window for 20 frames, then defaults
+//      for 70: the ring shrinks a second later, and every frame matches the
+//      CPU readout fed the whole history (the defaults weigh three frames).
+//   3. reallocate with the host's jitter. 60 ms + 40 ms is EXACTLY six frames
+//      at 60 fps, a four-slot boundary, so a period wobbling by a hair asked
+//      for 8 slots and 12 by turns. 120 frames at +-1.5 ms: the ring is
+//      allocated at most three times, and a bar's lean never collapses.
+//
+// Allocations are counted from the diagnostics log's "ring rebuilt" lines,
+// which every build of the plugin writes.
+//---------------------------------------------------------------------------
+int countRebuilds()
+{
+	std::ifstream log( diag::logPath() );
+	int count = 0;
+	std::string line;
+	while( std::getline( log, line ) )
+		if( line.find( "ring rebuilt" ) != std::string::npos )
+			++count;
+	return count;
+}
+
+int runDepth( int width, int height )
+{
+	const double fps = 60.0;
+	int failures     = 0;
+
+	const char* renderer = reinterpret_cast< const char* >( glGetString( GL_RENDERER ) );
+	const bool software  = renderer != nullptr && std::strstr( renderer, "Software" ) != nullptr;
+	const int tolerance  = software ? 4 : 2;
+
+	const float longest[ 2 ]  = { 1.0f, 1.0f };//Readout Time, Exposure
+	const float defaults[ 2 ] = { controls::ReadoutParam( controls::defaults::kReadoutSeconds ),
+		                          controls::ExposureParam( controls::defaults::kExposureSeconds ) };
+	const auto depthOf = [ fps ]( const float* settings ) {
+		return sensor::ringSlots( controls::ReadoutSeconds( settings[ 0 ] ), controls::ExposureSeconds( settings[ 1 ] ),
+		                          1.0 / fps );
+	};
+
+	//--- 1 and 2: against the CPU readout ---------------------------------
+	struct Case
+	{
+		const char* name;
+		const float* first;
+		const float* then;
+		int switchAt;
+		int frames;
+		bool grows;
+	};
+	const Case cases[] = {
+		{ "grow   4 -> 8 at frame 12", defaults, longest, 12, 18, true },
+		{ "shrink 8 -> 4 after 60   ", longest, defaults, 20, 90, false },
+	};
+	for( const Case& c : cases )
+	{
+		Session session;
+		Readout& p = session.plugin;
+		set( p, "Readout Time", c.first[ 0 ] );
+		set( p, "Exposure", c.first[ 1 ] );
+		set( p, "Trigger", 0.0f );
+		set( p, "Mains", 0.0f );
+		set( p, "Amount", 0.0f );
+		if( !session.begin( width, height ) )
+			return 1;
+
+		const int before = depthOf( c.first );
+		const int later  = depthOf( c.then );
+		std::vector< std::vector< unsigned char > > history;
+		int worst = 0, worstFrame = -1;
+		int rebuildsAtSwitch = 0;
+		for( int frame = 0; frame < c.frames; ++frame )
+		{
+			if( frame == c.switchAt )
+			{
+				set( p, "Readout Time", c.then[ 0 ] );
+				set( p, "Exposure", c.then[ 1 ] );
+				rebuildsAtSwitch = countRebuilds();
+			}
+			history.push_back( buildCard( width, height, frame ) );
+			if( !session.render( frame, history.back() ) )
+				return 1;
+			if( frame < c.switchAt )
+				continue;
+
+			const std::vector< unsigned char > gpu = session.readBack();
+
+			//What the ring holds. Growing: the `before` frames it had at the
+			//switch plus every one since. Shrinking: everything (the window
+			//after it is shallower than what is kept).
+			const int filled = c.grows ? std::min( before + ( frame - c.switchAt ) + 1, later ) : frame + 1;
+			sensor::Settings st = settingsOf( p );
+			CpuRing ring;
+			ring.frames = &history;
+			ring.newest = frame;
+			ring.width  = width;
+			ring.height = height;
+			const sensor::Uniforms u = sensor::uniformsAt( st, static_cast< double >( frame ) / fps, fps, width, height,
+			                                               filled, nullptr, 0 );
+			const std::vector< unsigned char > cpu = cpuReadout( u, ring );
+			for( size_t i = 0; i < gpu.size(); ++i )
+			{
+				const int off = std::abs( static_cast< int >( gpu[ i ] ) - static_cast< int >( cpu[ i ] ) );
+				if( off > worst )
+				{
+					worst      = off;
+					worstFrame = frame;
+				}
+			}
+		}
+		session.end();
+
+		//Exactly one reallocation after the switch, or the case did not
+		//exercise the copy it is here to check.
+		const int reshapes = countRebuilds() - rebuildsAtSwitch;
+		const bool ok      = worst <= tolerance && reshapes == 1;
+		std::printf( "depth %s worst %d/255 against the CPU readout (frame %d), tolerance %d; %d reallocation(s) after the change, want 1  %s\n",
+		             c.name, worst, worstFrame, tolerance, reshapes, ok ? "ok" : "FAILED" );
+		if( !ok )
+			++failures;
+	}
+
+	//--- 3: the four-slot boundary under jitter ---------------------------
+	{
+		const float speed   = 4.0f;
+		const int frames    = 120;
+		const int rebuilds0 = countRebuilds();
+
+		Session session;
+		session.jitterMs = 1.5;
+		Readout& p       = session.plugin;
+		set( p, "Readout Time", longest[ 0 ] );
+		set( p, "Exposure", longest[ 1 ] );
+		set( p, "Interpolation", 0.0f );
+		set( p, "Direction", 0.0f );
+		set( p, "Trigger", 0.0f );
+		set( p, "Mains", 0.0f );
+		set( p, "Amount", 0.0f );
+		if( !session.begin( width, height ) )
+			return 1;
+
+		std::vector< double > leans;
+		for( int frame = 0; frame < frames; ++frame )
+		{
+			if( !session.render( frame, buildBar( width, height, frame, 0.15f * width, speed, 8 ) ) )
+				return 1;
+			if( frame < 20 )
+				continue;
+			const std::vector< unsigned char > out = session.readBack();
+			leans.push_back( rowCentroid( out, width, height - 1 ) - rowCentroid( out, width, 0 ) );
+		}
+		session.end();
+		const int rebuilds = countRebuilds() - rebuilds0;
+
+		std::vector< double > sorted = leans;
+		std::sort( sorted.begin(), sorted.end() );
+		const double median = sorted[ sorted.size() / 2 ];
+		const double lowest = sorted.front();
+		const bool logged   = rebuilds >= 1;
+		const bool ok       = logged && rebuilds <= 3 && median > 1.0 && lowest >= 0.9 * median;
+		std::printf( "depth jitter +-1.5 ms at 60 ms + 40 ms, 120 frames: ring allocated %d times (at most 3); "
+		             "lean median %.2f px, lowest %.2f (at least 90%%)  %s\n",
+		             rebuilds, median, lowest, ok ? "ok" : ( logged ? "FAILED" : "FAILED -- no rebuild was logged" ) );
+		if( !ok )
+			++failures;
+	}
+
+	std::printf( "%s\n", failures == 0 ? "depth: a change of ring depth keeps the history, and jitter does not reallocate it"
+	                                    : "depth: FAILURES" );
+	return failures == 0 ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
+// --jump
+//
+// The frame period is measured from the host's deltas, smoothed. A jump in
+// the clock -- a stall, a sleep, the plugin switching from the wall clock to
+// the host's own once it knows the unit -- is not a frame period. It used to
+// be clamped to a tenth of a second and averaged in: the period went 75%
+// long and a one-frame readout skewed 43% short for the next dozen frames.
+// The --skew bar, 20 frames, a 5 s jump, three frames more: each must lean
+// by v.
+//---------------------------------------------------------------------------
+int runJump( int width, int height )
+{
+	const float speed   = 24.0f;
+	const double expect = speed * ( static_cast< double >( height ) - 1.0 ) / height;
+
+	Session session;
+	Readout& p = session.plugin;
+	set( p, "Readout Time", controls::ReadoutParam( 1.0f / 60.0f ) );
+	set( p, "Exposure", 0.0f );
+	set( p, "Interpolation", 0.0f );
+	set( p, "Direction", 0.0f );
+	set( p, "Global", 0.0f );
+	set( p, "Amount", 0.0f );
+	set( p, "Trigger", 0.0f );
+	set( p, "Mains", 0.0f );
+	if( !session.begin( width, height ) )
+		return 1;
+
+	double worst = 0.0;
+	int frame    = 0;
+	for( ; frame < 20; ++frame )
+		if( !session.render( frame, buildBar( width, height, frame, 0.15f * width, speed, 8 ) ) )
+			return 1;
+	session.timeOffset = 5.0;
+	std::string leans;
+	for( int i = 0; i < 3; ++i, ++frame )
+	{
+		if( !session.render( frame, buildBar( width, height, frame, 0.15f * width, speed, 8 ) ) )
+			return 1;
+		const std::vector< unsigned char > out = session.readBack();
+		const double lean = rowCentroid( out, width, height - 1 ) - rowCentroid( out, width, 0 );
+		worst             = std::max( worst, std::fabs( lean - expect ) );
+		char buffer[ 32 ];
+		std::snprintf( buffer, sizeof( buffer ), "%s%.3f", i ? ", " : "", lean );
+		leans += buffer;
+	}
+	session.end();
+
+	const bool ok = worst <= 0.1;
+	std::printf( "jump of 5 s after 20 frames: leans %s px, expected %.3f  %s\n", leans.c_str(), expect,
+	             ok ? "ok" : "FAILED" );
+	std::printf( "%s\n", ok ? "jump: a jump in the host's clock is not a frame period" : "jump: FAILED" );
+	return ok ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
+// --glstate
+//
+// The plugin draws inside the host's GL context, and whatever it leaves
+// behind is the host's problem for the rest of the frame. FFGL's contract is
+// that a plugin returns the context in the state it was handed: every
+// binding back to 0, unit 0 active, and everything else -- viewport, clear
+// colour, pixel-store alignment -- exactly as it was. Each case runs every
+// path that touches state: the first frame (which allocates and clears the
+// ring), a depth change (which copies it), a resize (which reallocates it),
+// and repeats.
+//---------------------------------------------------------------------------
+int runGlState( int width, int height )
+{
+	struct Case
+	{
+		const char* name;
+		int repeats;
+	};
+	const Case cases[] = {
+		{ "one draw a frame   ", 1 },
+		{ "three draws a frame", 3 },
+	};
+
+	int failures = 0;
+	for( const Case& c : cases )
+	{
+		Session session;
+		session.repeats    = c.repeats;
+		session.checkState = true;
+		Readout& p         = session.plugin;
+		set( p, "Amount", 0.3f );
+		set( p, "Trigger", static_cast< float >( Readout::kTriggerInterval ) );
+		set( p, "Interval", 0.0f );
+		set( p, "Mains", 1.0f );
+		if( !session.begin( width, height ) )
+			return 1;
+
+		int frame = 0;
+		for( ; frame < 10; ++frame )
+			if( !session.render( frame, buildCard( width, height, frame ) ) )
+				return 1;
+		//A depth change: the ring grows and its frames are copied across.
+		set( p, "Readout Time", 1.0f );
+		set( p, "Exposure", 1.0f );
+		for( int i = 0; i < 10; ++i, ++frame )
+			if( !session.render( frame, buildCard( width, height, frame ) ) )
+				return 1;
+		//A resize: the ring is reallocated empty and cleared.
+		session.resize( width / 2, height / 2 );
+		for( int i = 0; i < 10; ++i, ++frame )
+			if( !session.render( frame, buildCard( width / 2, height / 2, frame ) ) )
+				return 1;
+		session.end();
+
+		int leaked = 0;
+		std::string what;
+		for( const auto& leak : session.leaks )
+		{
+			leaked += leak.second;
+			what += "  " + leak.first + " x" + std::to_string( leak.second );
+		}
+		std::printf( "glstate %s %d draws checked, %d left changed%s  %s\n", c.name, session.stateChecks, leaked,
+		             what.c_str(), leaked == 0 ? "ok" : "FAILED" );
+		if( leaked != 0 )
+			++failures;
+	}
+
+	std::printf( "%s\n", failures == 0 ? "glstate: every draw hands the host's GL state back as it found it"
+	                                    : "glstate: FAILURES" );
+	return failures == 0 ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
+// --construct
+//
+// A constructor must take microseconds. Arena 7.29 deinitialises one
+// instance on another thread while it constructs the next, and the SDK's
+// instantiateGL reads its prototype again after the constructor returns, so
+// a slow constructor is the window the prototype is deleted in. The first
+// construction in a process used to run `std::system( "mkdir -p '...'" )`
+// for the log folder -- milliseconds of a forked shell, broken outright by a
+// quote in the path.
+//
+// Run first in its own process (main does so), with READOUT_LOG_DIR set to a
+// fresh folder whose name has a quote in it: 50 constructions, each under a
+// millisecond, no folder made by any of them, and after InitGL a log there.
+//---------------------------------------------------------------------------
+int runConstruct( int width, int height )
+{
+	const char* const dir    = std::getenv( "READOUT_LOG_DIR" );
+	const std::string folder = dir != nullptr ? dir : "";
+	struct stat info {};
+	if( folder.empty() || ::stat( folder.c_str(), &info ) == 0 )
+	{
+		std::printf( "construct: needs READOUT_LOG_DIR set to a folder that does not exist yet (main does this)\n" );
+		return 1;
+	}
+
+	const int count = 50;
+	double first = 0.0, slowest = 0.0;
+	std::vector< Readout* > made;
+	for( int i = 0; i < count; ++i )
+	{
+		const auto start = std::chrono::steady_clock::now();
+		made.push_back( new Readout() );
+		const double us = std::chrono::duration< double, std::micro >( std::chrono::steady_clock::now() - start ).count();
+		if( i == 0 )
+			first = us;
+		slowest = std::max( slowest, us );
+	}
+	const bool noFolder = ::stat( folder.c_str(), &info ) != 0;
+
+	FFGLViewportStruct viewport = {};
+	viewport.width              = static_cast< FFUInt32 >( width );
+	viewport.height             = static_cast< FFUInt32 >( height );
+	const bool initialised      = made[ 0 ]->InitGL( &viewport ) == FF_SUCCESS;
+	if( initialised )
+		made[ 0 ]->DeInitGL();
+	for( Readout* r : made )
+		delete r;
+
+	std::ifstream log( diag::logPath() );
+	std::string line;
+	bool loaded = false;
+	while( std::getline( log, line ) )
+		loaded = loaded || line.find( "plugin loaded" ) != std::string::npos;
+
+	const bool fast = slowest < 1000.0;
+	const bool ok   = fast && noFolder && initialised && loaded;
+	std::printf( "construct %d instances: first %.0f us, slowest %.0f us (under 1000)  %s\n", count, first, slowest,
+	             fast ? "ok" : "FAILED" );
+	std::printf( "construct no log folder made by a constructor  %s\n", noFolder ? "ok" : "FAILED" );
+	std::printf( "construct after InitGL the log is in a folder named with a quote: %s  %s\n",
+	             loaded ? "yes" : "no", loaded && initialised ? "ok" : "FAILED" );
+	std::printf( "%s\n", ok ? "construct: a constructor takes microseconds and touches no file" : "construct: FAILURES" );
+	return ok ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
 // --bench
 //---------------------------------------------------------------------------
 double benchAt( Readout& plugin, int width, int height, int frames, double fps )
@@ -1445,6 +2086,13 @@ void usage()
 		"  --global          Global on returns the input bit-exactly\n"
 		"  --jello           a sinusoidal shake wobbles the rows at 1/f / T_read of the frame\n"
 		"  --mirror          the OpenFX build's CPU readout matches the GPU, frame for frame\n"
+		"  --release         the audio follower releases by time: under repeats, and on a stopped clock\n"
+		"  --depth           a change of ring depth keeps the history; jitter does not reallocate it\n"
+		"  --jump            a jump in the host's clock is not a frame period\n"
+		"  --glstate         every draw leaves the host's GL state as it found it\n"
+		"  --construct       a constructor takes microseconds and makes no folder (run alone or first)\n"
+		"  --repeat N        draw every frame N times at the same host time, as Resolume does\n"
+		"  --jitter MS       move each frame's host time by up to MS milliseconds either way\n"
 		"  --bench           time ProcessOpenGL at 720p through 4K\n"
 		"  --pipe            raw RGBA frames on stdin, raw RGBA frames on stdout\n"
 		"  --script PATH     parameter cues for --pipe: 'frame Name Value'\n"
@@ -1514,6 +2162,10 @@ int main( int argc, char** argv )
 			fireAt = std::strtod( argv[ ++i ], nullptr );
 		else if( argument == "--set" && hasNext )
 			settings.push_back( argv[ ++i ] );
+		else if( argument == "--repeat" && hasNext )
+			g_repeats = std::max( 1, std::atoi( argv[ ++i ] ) );
+		else if( argument == "--jitter" && hasNext )
+			g_jitterMs = std::max( 0.0, std::strtod( argv[ ++i ], nullptr ) );
 		else if( argument == "--list" )
 			wantList = true;
 		else if( argument == "--bench" )
@@ -1521,8 +2173,11 @@ int main( int argc, char** argv )
 		else if( argument == "--pipe" )
 			wantPipe = true;
 		else if( argument == "--skew" || argument == "--band" || argument == "--flicker" || argument == "--global"
-		         || argument == "--jello" || argument == "--mirror" )
+		         || argument == "--jello" || argument == "--mirror" || argument == "--release" || argument == "--depth"
+		         || argument == "--jump" || argument == "--glstate" )
 			checks.push_back( argument );
+		else if( argument == "--construct" )
+			checks.insert( checks.begin(), argument );//before anything else constructs a plugin
 		else
 		{
 			std::fprintf( stderr, "unknown argument: %s\n", argument.c_str() );
@@ -1547,6 +2202,26 @@ int main( int argc, char** argv )
 			std::printf( "%3u  %-16s  %-9s  %.4f    [%g..%g]\n", p.index, p.name.c_str(), kindName( p ), p.value, p.low,
 			             p.high );
 		return 0;
+	}
+
+	//--construct times the first construction in the process and --depth
+	//counts the log's lines, so both want a log of their own. A folder that
+	//does not exist yet, with a quote in its name: making it is the first
+	//construction's job in the old plugin and InitGL's in this one, and a
+	//shell-quoted mkdir fails on the quote.
+	const bool wantsLog = std::find( checks.begin(), checks.end(), "--construct" ) != checks.end()
+	                      || std::find( checks.begin(), checks.end(), "--depth" ) != checks.end();
+	if( wantsLog && std::getenv( "READOUT_LOG_DIR" ) == nullptr )
+	{
+		const char* const tmp = std::getenv( "TMPDIR" );
+		std::string pattern   = std::string( tmp != nullptr && *tmp ? tmp : "/tmp" ) + "/rotest-log-XXXXXX";
+		std::vector< char > buffer( pattern.begin(), pattern.end() );
+		buffer.push_back( '\0' );
+		if( mkdtemp( buffer.data() ) != nullptr )
+		{
+			const std::string folder = std::string( buffer.data() ) + "/it's the log";
+			setenv( "READOUT_LOG_DIR", folder.c_str(), 1 );
+		}
 	}
 
 	CGLContextObj context = createContext();
@@ -1580,6 +2255,16 @@ int main( int argc, char** argv )
 				result = runJello( width, height );
 			else if( check == "--mirror" )
 				result = runMirror( width, height );
+			else if( check == "--release" )
+				result = runRelease( width, height );
+			else if( check == "--depth" )
+				result = runDepth( width, height );
+			else if( check == "--jump" )
+				result = runJump( width, height );
+			else if( check == "--glstate" )
+				result = runGlState( width, height );
+			else if( check == "--construct" )
+				result = runConstruct( width, height );
 			failures += result;
 			std::printf( "\n" );
 		}

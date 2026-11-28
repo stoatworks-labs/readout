@@ -1,0 +1,198 @@
+{
+  "SW Readout": {
+    "uid": "RO01",
+    "kind": "effect",
+    "harvested_from": "Arena 7.29.0",
+    "params": [
+      {
+        "name": "Opacity",
+        "type": "kept"
+      },
+      {
+        "name": "Readout Time",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.7316756248474121
+      },
+      {
+        "name": "Exposure",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.10000000894069672
+      },
+      {
+        "name": "Direction",
+        "type": "choice",
+        "options": [
+          "Top Down",
+          "Bottom Up",
+          "Left Right",
+          "Right Left"
+        ],
+        "default": "Top Down",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Interpolation",
+        "type": "choice",
+        "options": [
+          "Blend",
+          "Hold"
+        ],
+        "default": "Blend",
+        "values": [
+          0.0,
+          1.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Global",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "name": "Amount",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Frequency",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.3758036494255066
+      },
+      {
+        "name": "Rotation",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Audio",
+        "type": "kept"
+      },
+      {
+        "name": "Audio Drive",
+        "type": "kept"
+      },
+      {
+        "name": "Audio Band",
+        "type": "kept"
+      },
+      {
+        "name": "Trigger",
+        "type": "choice",
+        "options": [
+          "Off",
+          "Beat",
+          "Bar",
+          "Onset",
+          "Interval"
+        ],
+        "default": "Off",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0,
+          4.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Interval",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.6240000128746033
+      },
+      {
+        "name": "Length",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5654119849205017
+      },
+      {
+        "name": "Phase",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.30000001192092896
+      },
+      {
+        "name": "Level",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Colour",
+        "type": "choice",
+        "options": [
+          "White",
+          "Warm",
+          "Cool",
+          "Amber",
+          "Red",
+          "Green",
+          "Blue",
+          "Magenta"
+        ],
+        "default": "White",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0,
+          4.0,
+          5.0,
+          6.0,
+          7.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Mains",
+        "type": "choice",
+        "options": [
+          "Off",
+          "50 Hz",
+          "60 Hz"
+        ],
+        "default": "Off",
+        "values": [
+          0.0,
+          1.0,
+          2.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Depth",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Mix",
+        "type": "kept"
+      }
+    ]
+  }
+}

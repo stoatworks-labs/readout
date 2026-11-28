@@ -27,6 +27,17 @@
 #   --mirror      the OpenFX build's CPU readout -- a second copy of the
 #                 readout shader, fed by a memoryless route to its uniforms --
 #                 matches the GPU frame for frame, with a negative control.
+#   --release     the audio follower releases by time: drawn three times an
+#                 instant, and on a clock that stops, nothing releases early.
+#   --depth       a change of ring depth keeps the frames already held, and a
+#                 window on a four-slot boundary does not reallocate with jitter.
+#   --jump        a jump in the host's clock is not taken for a frame period.
+#   --glstate     every draw hands the host's GL state back as it found it.
+#   --construct   a constructor takes microseconds and makes no folder; the
+#                 log still arrives, in a folder with a quote in its name.
+#   repeat        Resolume draws each instant two or three times. Drawn three
+#                 times a frame, the skew and the mirror still hold, and six
+#                 configurations render byte-identical to one draw a frame.
 #   sweep         does every control change the picture. A GLSL uniform whose
 #                 name does not match the C++ is ignored without a word, and
 #                 this is the only thing standing between a typo and a shipped
@@ -206,14 +217,66 @@ fi
 ROTEST="$BUILD/rotest"
 
 step "physics"
-for check in global skew band flicker jello mirror; do
-	if out=$("$ROTEST" --$check 2>&1); then
+# Each check gets a log folder of its own that does not exist yet, with a
+# quote in its name: --construct needs exactly that, --depth counts the log's
+# lines, and none of them then writes into ~/Library/Logs.
+logtmp=$( mktemp -d )
+for check in global skew band flicker jello mirror release depth jump glstate construct; do
+	if out=$( READOUT_LOG_DIR="$logtmp/$check it's the log" "$ROTEST" --$check 2>&1 ); then
 		pass "rotest --$check: $( printf '%s\n' "$out" | grep -v '^$' | tail -1 )"
 	else
 		fail "rotest --$check"
 		printf '%s\n' "$out" | sed 's/^/      /'
 	fi
 done
+
+#---------------------------------------------------------------------------
+# Resolume draws each instant two or three times -- preview, output,
+# thumbnails -- with SetTime repeating the same time. The ring used to take a
+# frame per DRAW, so at three draws ages 0, 1 and 2 were one picture and a bar
+# under a one-frame readout did not lean at all; the audio follower released
+# in full on every repeat. Drawn three times a frame, the skew and the mirror
+# must still hold, and every configuration below must render byte-identical
+# to one draw a frame.
+#---------------------------------------------------------------------------
+step "repeat: the same instant drawn three times is still one frame"
+for check in skew mirror; do
+	if out=$( READOUT_LOG_DIR="$logtmp/repeat-$check" "$ROTEST" --$check --repeat 3 2>&1 ); then
+		pass "rotest --$check --repeat 3: $( printf '%s\n' "$out" | grep -v '^$' | tail -1 )"
+	else
+		fail "rotest --$check --repeat 3"
+		printf '%s\n' "$out" | grep -E 'FAILED|FAILURES' | sed 's/^/      /'
+	fi
+done
+repeat_cases=(
+	'--set "Readout Time=0.5"'
+	'--set "Readout Time=1" --set "Exposure=1" --set "Interpolation=1"'
+	'--audio 0.8 --set "Audio Drive=0.7" --set "Amount=0.3" --set "Trigger=3"'
+	'--set "Trigger=4" --set "Interval=0" --set "Colour=4" --set "Mains=1"'
+	'--fire 0.5 --set "Length=0.6" --set "Exposure=0.4"'
+	'--set "Trigger=1" --set "Amount=0.5" --set "Rotation=0.5"'
+)
+repeat_ok=0
+repeat_n=0
+for case in "${repeat_cases[@]}"; do
+	eval "args=( $case )"
+	repeat_n=$(( repeat_n + 1 ))
+	once="$logtmp/once-$repeat_n.png"
+	thrice="$logtmp/thrice-$repeat_n.png"
+	READOUT_LOG_DIR="$logtmp/repeat" "$ROTEST" --size 320x180 --frames 40 "${args[@]}" --out "$once" >/dev/null 2>&1
+	READOUT_LOG_DIR="$logtmp/repeat" "$ROTEST" --size 320x180 --frames 40 "${args[@]}" --repeat 3 --out "$thrice" >/dev/null 2>&1
+	if [ -s "$once" ] && cmp -s "$once" "$thrice"; then
+		repeat_ok=$(( repeat_ok + 1 ))
+	else
+		printf '      differs: %s\n' "$case"
+	fi
+done
+if [ "$repeat_ok" -eq "$repeat_n" ]; then
+	pass "40 frames drawn three times each are byte-identical to one draw each ($repeat_ok of $repeat_n configurations)"
+else
+	fail "drawn three times a frame differs from once ($repeat_ok of $repeat_n identical)"
+fi
+rm -rf "$logtmp"
 
 step "sweep"
 if out=$(python3 tools/sweep.py --binary "$ROTEST" 2>/dev/null); then
@@ -466,6 +529,22 @@ QUIRK_PY
 			rm -rf "$qdir"
 		fi
 	fi
+fi
+
+# ---------------------------------------------------------------------------
+# Arena presets: the XML compiled into the plugin (presets/arena/**.xml) must be
+# what presets/arena.json says, built by the fleet kit in
+# stoatworks-backend/resolume-presets. The kit lives outside this repo, so a
+# machine without the backend checkout skips the check.
+# ---------------------------------------------------------------------------
+step "Arena presets"
+KIT="${ARENA_PRESETS_KIT:-$HOME/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py}"
+if [[ ! -f "$KIT" ]]; then
+	printf '   skipped: no kit at %s -- presets/arena/**.xml is UNCHECKED\n' "$KIT"
+elif python3 "$KIT" build . --check >/dev/null 2>&1; then
+	pass "presets/arena/**.xml agrees with presets/arena.json"
+else
+	fail "presets/arena/**.xml is stale: run $KIT build ."
 fi
 
 printf '\n'
