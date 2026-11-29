@@ -678,7 +678,7 @@ check fails against 0.2.0's code.
   Arena's REST API: all six presets are listed in the effect's preset menu, and each
   recalls exactly the values it was written with. `tools/verify.sh` passes on the same
   code.
-- **Windows.** WINDOWS_PENDING
+- **Windows.** v0.2.1 loads, draws, stays up and recalls all 6 presets exactly in Resolume Arena 7.27.1 on software rendering. The fleet's gate sees every control it can test on its one still change the picture except three that can't show there: Opacity and Mix (at its defaults Readout leaves a still picture unchanged) and Trigger (a flash lasts a frame or two, and the gate grabs one frame).
 
 ### Verified in Resolume Arena, on Windows (2026-09-21)
 

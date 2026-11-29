@@ -9,7 +9,7 @@
 > returns the input bit-exactly, with a negative control on that last one so the check can fail.
 > v0.2.1 has been instantiated in **Resolume Arena 7.29 on macOS**, on an Apple M4 Max, driven
 > through Arena's REST API: its six presets are listed in Resolume's preset menu and each recalls
-> exactly. WINDOWS_PENDING An earlier build was registered, loaded and instantiated in
+> exactly. On Windows, v0.2.1 loads, draws, stays up and recalls all 6 presets exactly in Resolume Arena 7.27.1 on software rendering. The fleet's gate sees every control it can test on its one still change the picture except three that can't show there: Opacity and Mix (at its defaults Readout leaves a still picture unchanged) and Trigger (a flash lasts a frame or two, and the gate grabs one frame). An earlier build was registered, loaded and instantiated in
 > **Resolume Arena 7.27.1 on Windows**, on a software rasteriser, with its shaders compiling.
 > The physics has still only been measured offline. It's also loaded by
 > [oxbow](https://github.com/stoatworks-labs/oxbow), which is a real FFGL host but isn't
@@ -307,7 +307,7 @@ through Arena's REST API: all six [presets](#presets) are listed in the effect's
 menu, and each one recalls exactly the values it was written with. `tools/verify.sh`
 passes on the same code.
 
-**Windows.** WINDOWS_PENDING
+**Windows.** v0.2.1 loads, draws, stays up and recalls all 6 presets exactly in Resolume Arena 7.27.1 on software rendering. The fleet's gate sees every control it can test on its one still change the picture except three that can't show there: Opacity and Mix (at its defaults Readout leaves a still picture unchanged) and Trigger (a flash lasts a frame or two, and the gate grabs one frame).
 
 ### In Resolume Arena, on Windows — 21 September 2026
 

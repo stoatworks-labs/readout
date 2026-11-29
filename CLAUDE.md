@@ -164,7 +164,7 @@ Read `AGENTS.md` before changing the sample window, the ring or the flash schedu
 ## Not done yet
 - **Arena 7.29 on macOS, 2026-11-28, v0.2.1**: instantiated on an Apple M4 Max on a local
   build, driven through Arena's REST API; all six presets listed and recalled exactly,
-  and `tools/verify.sh` passed. WINDOWS_PENDING Earlier, it was registered, loaded and
+  and `tools/verify.sh` passed. On Windows, v0.2.1 loads, draws, stays up and recalls all 6 presets exactly in Resolume Arena 7.27.1 on software rendering. The fleet's gate sees every control it can test on its one still change the picture except three that can't show there: Opacity and Mix (at its defaults Readout leaves a still picture unchanged) and Trigger (a flash lasts a frame or two, and the gate grabs one frame). Earlier, it was registered, loaded and
   instantiated in Arena 7.27.1 on Windows on 2026-09-21, on Mesa llvmpipe, with the
   shaders compiling: no GPU, and nothing timed there. Everything numeric about the FFGL
   build is still measured offline on macOS, plus an `oxbow` load. Resolume's own audio
